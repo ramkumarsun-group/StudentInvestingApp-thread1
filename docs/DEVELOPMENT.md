@@ -85,7 +85,7 @@ STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_STUDENT_PRO_PRICE_ID=
 
-# Email
+# Email (not yet wired up — guardian invite URLs are logged to console in dev)
 SENDGRID_API_KEY=
 ```
 
@@ -286,7 +286,9 @@ StudentInvestingApp/
 │   └── shared-utils/ # Shared utility functions
 ├── infra/
 │   └── docker-compose.yml   # Postgres + Redis
-├── docs/             # PRD, architecture, stories
+├── docs/             # PRD, architecture, epics, user stories, sprint tracking
+├── _bmad/            # BMad Method agent skills and workflow configuration
+├── _bmad-output/     # Generated BMad artifacts (test designs, QA reports)
 ├── .env.example      # Environment variable template
 ├── package.json      # Root workspace (Turborepo)
 └── pnpm-workspace.yaml

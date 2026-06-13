@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, TrendingUp, BookOpen, Trophy, Award,
-  MessageSquare, Users, Settings, GraduationCap, Swords,
+  MessageSquare, Settings, GraduationCap, Swords, BarChart2, PieChart,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSession } from 'next-auth/react';
@@ -12,6 +12,7 @@ import { useSession } from 'next-auth/react';
 const studentNav = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/trade', label: 'Trade', icon: TrendingUp },
+  { href: '/portfolio', label: 'Portfolio', icon: PieChart },
   { href: '/learn', label: 'Learn', icon: BookOpen },
   { href: '/leaderboard', label: 'Leaderboard', icon: Trophy },
   { href: '/badges', label: 'Badges', icon: Award },
@@ -19,10 +20,12 @@ const studentNav = [
   { href: '/ai-coach', label: 'AI Coach', icon: MessageSquare },
 ];
 
+// T3.1: teacher nav — dashboard at /teacher, no student-only items
 const teacherNav = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/teacher', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/teacher/classes', label: 'My Classes', icon: GraduationCap },
-  { href: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+  { href: '/teacher/challenges', label: 'Challenges', icon: Swords },
+  { href: '/teacher/reports', label: 'Reports', icon: BarChart2 },
 ];
 
 export default function Sidebar() {
@@ -34,7 +37,7 @@ export default function Sidebar() {
   return (
     <aside className="w-64 bg-surface-container border-r border-surface-container-high flex flex-col">
       <div className="p-6">
-        <Link href="/dashboard" className="flex items-center gap-2">
+        <Link href={isTeacher ? '/teacher' : '/dashboard'} className="flex items-center gap-2">
           <div className="w-8 h-8 bg-primary-container rounded-lg flex items-center justify-center font-bold text-sm">
             SI
           </div>

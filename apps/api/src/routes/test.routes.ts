@@ -41,6 +41,7 @@ router.post('/seed', async (req: Request, res: Response) => {
       username?: string;
       displayName?: string;
       dateOfBirth?: string;
+      role?: 'student' | 'teacher';  // T3.1: seed teacher accounts for role-based E2E tests
       portfolioValue?: number;   // override initial portfolio total_value (sets return_pct too)
       isPro?: boolean;           // seed an active subscription for Pro gate tests
       streakLastDate?: string;   // ISO date — seeds streak.last_activity_date for streak tests
@@ -54,7 +55,7 @@ router.post('/seed', async (req: Request, res: Response) => {
   const seeded: { userId: string; email: string }[] = [];
 
   for (const user of users) {
-    const { email, password, username, dateOfBirth, portfolioValue, isPro, streakLastDate } = user;
+    const { email, password, username, dateOfBirth, role, portfolioValue, isPro, streakLastDate } = user;
 
     if (!email || !password) {
       return res.status(400).json({ error: 'Each user requires email and password' });
@@ -75,12 +76,14 @@ router.post('/seed', async (req: Request, res: Response) => {
         .replace(/[^a-zA-Z0-9_]/g, '')
         .slice(0, 18) + '_t';
     const dob = dateOfBirth ?? '2000-01-01';
+    // T3.1: accept 'teacher' role; default to 'student' for backwards compatibility
+    const safeRole = role === 'teacher' ? 'teacher' : 'student';
 
     const userRes = await db.query<{ id: string }>(
       `INSERT INTO users(email, username, password_hash, role, date_of_birth, is_minor)
-       VALUES($1, $2, $3, 'student', $4, false)
+       VALUES($1, $2, $3, $4, $5, false)
        RETURNING id`,
-      [email, safeUsername, passwordHash, dob],
+      [email, safeUsername, passwordHash, safeRole, dob],
     );
 
     const userId = userRes.rows[0].id;

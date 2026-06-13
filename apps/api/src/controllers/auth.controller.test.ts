@@ -29,7 +29,7 @@ vi.mock('../config/env', () => ({
 }));
 
 import jwt from 'jsonwebtoken';
-import { register, oauthCallback, logout, refreshTokens } from './auth.controller';
+import { register, oauthCallback, logout, refreshTokens, updateProfile, deleteAccount } from './auth.controller';
 import { db } from '../config/db';
 import { redis } from '../config/redis';
 
@@ -264,18 +264,33 @@ describe('register()', () => {
     });
   });
 
-  // P-8: role field removed from schema — must not be accepted
-  it('P8 — ignores role field if supplied (always registers as student)', async () => {
+  // T3.1: role field is now accepted — 'teacher' creates a teacher account
+  it('T3.1 — role: admin is rejected (not in enum)', async () => {
+    const req = { body: { ...validBody(), role: 'admin' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid registration data.' },
+    });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it('T3.1 — role defaults to student when not supplied', async () => {
     setupTransactionMocks();
-    const req = { body: { ...validBody(), role: 'teacher' } } as Request;
+    const { dateOfBirth, ...bodyWithoutRole } = { ...validBody(), role: undefined };
+    const req = { body: { ...validBody() } } as Request;
     const res = mockRes();
 
     await register(req, res);
 
     expect(res.status).toHaveBeenCalledWith(201);
-    // Verify INSERT used 'student' (position 4 in params: email, username, hash, dateOfBirth, isMinor)
+    // Params: [email, username, hash, role, dateOfBirth, isMinor] — role is index 3
     const insertCall = mockClient.query.mock.calls[1];
-    expect(insertCall[0]).toContain("'student'");
+    const params = insertCall[1] as unknown[];
+    expect(params[3]).toBe('student');
   });
 });
 
@@ -723,8 +738,8 @@ describe('register() — is_minor flagging', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     const insertCall = mockClient.query.mock.calls[1];
     const params = insertCall[1] as unknown[];
-    // Params: [email, username, hashedPw, dateOfBirth, isMinor] — isMinor is index 4
-    expect(params[4]).toBe(true);
+    // T3.1: Params are now [email, username, hashedPw, role, dateOfBirth, isMinor] — isMinor is index 5
+    expect(params[5]).toBe(true);
   });
 
   it('AC2 — age 17 sets is_minor: true in INSERT', async () => {
@@ -738,7 +753,7 @@ describe('register() — is_minor flagging', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     const insertCall = mockClient.query.mock.calls[1];
     const params = insertCall[1] as unknown[];
-    expect(params[4]).toBe(true);
+    expect(params[5]).toBe(true);
   });
 
   it('AC3 — age 18 sets is_minor: false in INSERT', async () => {
@@ -752,7 +767,7 @@ describe('register() — is_minor flagging', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     const insertCall = mockClient.query.mock.calls[1];
     const params = insertCall[1] as unknown[];
-    expect(params[4]).toBe(false);
+    expect(params[5]).toBe(false);
   });
 
   it('AC3 — age 25 sets is_minor: false in INSERT', async () => {
@@ -766,6 +781,291 @@ describe('register() — is_minor flagging', () => {
     expect(res.status).toHaveBeenCalledWith(201);
     const insertCall = mockClient.query.mock.calls[1];
     const params = insertCall[1] as unknown[];
-    expect(params[4]).toBe(false);
+    expect(params[5]).toBe(false);
+  });
+});
+
+// ── register() — teacher role (T3.1) ─────────────────────────────────────────
+
+function setupTeacherTransactionMocks(userId = 'teacher-uuid-1', email = 'teacher@example.com') {
+  const dbQueryMock = vi.mocked(db.query);
+  dbQueryMock.mockResolvedValueOnce({ rows: [], rowCount: 0 } as never); // email check
+  dbQueryMock.mockResolvedValueOnce({ rows: [], rowCount: 0 } as never); // username check
+
+  vi.mocked(db.connect).mockResolvedValueOnce(mockClient as never);
+  mockClient.query
+    .mockResolvedValueOnce(undefined as never)                            // BEGIN
+    .mockResolvedValueOnce({                                              // INSERT users
+      rows: [{ id: userId, email, username: 'ms_smith', role: 'teacher', is_minor: false, created_at: '2026-04-28T00:00:00.000Z' }],
+      rowCount: 1,
+    } as never)
+    .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)           // INSERT portfolios
+    .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)           // INSERT user_xp
+    .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)           // INSERT streaks
+    .mockResolvedValueOnce(undefined as never);                          // COMMIT
+
+  dbQueryMock.mockResolvedValueOnce({ rows: [], rowCount: 0 } as never); // getIsPro
+  vi.mocked(redis.set).mockResolvedValueOnce('OK' as never);
+}
+
+describe('register() — teacher role (T3.1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('T3.1-AC1 — role: teacher creates teacher account (201) with role=teacher in response', async () => {
+    setupTeacherTransactionMocks();
+    const req = { body: { ...validBody(), role: 'teacher' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          user: expect.objectContaining({ role: 'teacher' }),
+        }),
+      }),
+    );
+  });
+
+  it('T3.1-AC1 — role: teacher stored in DB INSERT (params[3] = teacher)', async () => {
+    setupTeacherTransactionMocks();
+    const req = { body: { ...validBody(), role: 'teacher' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    const insertCall = mockClient.query.mock.calls[1]; // 2nd client.query call = INSERT users
+    const params = insertCall[1] as unknown[];
+    // Params: [email, username, hashedPw, role, dateOfBirth, isMinor]
+    expect(params[3]).toBe('teacher');
+  });
+
+  it('T3.1-AC1 — JWT payload for teacher contains role: teacher', async () => {
+    setupTeacherTransactionMocks();
+    const req = { body: { ...validBody(), role: 'teacher' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    const responseData = vi.mocked(res.json).mock.calls[0][0] as {
+      data: { accessToken: string };
+    };
+    const decoded = jwt.decode(responseData.data.accessToken) as { role?: string };
+    expect(decoded.role).toBe('teacher');
+  });
+
+  it('T3.1-AC1 — teacher with DOB < 13 is NOT blocked by age gate (201)', async () => {
+    setupTeacherTransactionMocks();
+    // DOB that would block a student (age 10) must be accepted for a teacher
+    const now = new Date();
+    const under13Dob = new Date(Date.UTC(now.getUTCFullYear() - 10, now.getUTCMonth(), now.getUTCDate()))
+      .toISOString().split('T')[0];
+
+    const req = { body: { ...validBody({ dateOfBirth: under13Dob }), role: 'teacher' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it('T3.1-AC1 — teacher is_minor is always false regardless of age', async () => {
+    setupTeacherTransactionMocks();
+    // Even a "minor" DOB should produce is_minor=false for teachers
+    const req = { body: { ...validBody({ dateOfBirth: dobAtAge(15) }), role: 'teacher' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    const insertCall = mockClient.query.mock.calls[1];
+    const params = insertCall[1] as unknown[];
+    // isMinor at params[5]
+    expect(params[5]).toBe(false);
+  });
+
+  it('T3.1-AC6 — role: student still subject to age gate (age < 13 → 422)', async () => {
+    const now = new Date();
+    const under13Dob = new Date(Date.UTC(now.getUTCFullYear() - 10, now.getUTCMonth(), now.getUTCDate()))
+      .toISOString().split('T')[0];
+
+    const req = { body: { ...validBody({ dateOfBirth: under13Dob }), role: 'student' } } as Request;
+    const res = mockRes();
+
+    await register(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(422);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: 'AGE_BELOW_MINIMUM', message: 'You must be at least 13 years old to register.', field: 'dateOfBirth' },
+    });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+// ── T3.9: updateProfile() ─────────────────────────────────────────────────────
+
+describe('updateProfile() — T3.9', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function profileReq(userId = 'user-1', body: Record<string, unknown> = {}): Request {
+    return {
+      user: { userId, role: 'student' },
+      body,
+    } as unknown as Request;
+  }
+
+  it('T3.9 — updates username and returns 200 with updated user', async () => {
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // uniqueness check — no conflict
+      .mockResolvedValueOnce({
+        rows: [{ id: 'user-1', email: 'a@b.com', username: 'new_name', role: 'student' }],
+        rowCount: 1,
+      } as never);
+
+    const req = profileReq('user-1', { username: 'new_name' });
+    const res = mockRes();
+    await updateProfile(req, res);
+
+    expect(res.json).toHaveBeenCalledWith({
+      data: { id: 'user-1', email: 'a@b.com', username: 'new_name', role: 'student' },
+    });
+  });
+
+  it('T3.9 — returns 409 DUPLICATE_USERNAME when username taken by another user', async () => {
+    vi.mocked(db.query).mockResolvedValueOnce({
+      rows: [{ id: 'other-user' }],
+      rowCount: 1,
+    } as never);
+
+    const req = profileReq('user-1', { username: 'taken_name' });
+    const res = mockRes();
+    await updateProfile(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    const body = vi.mocked(res.json).mock.calls[0][0] as { error: { code: string } };
+    expect(body.error.code).toBe('DUPLICATE_USERNAME');
+  });
+
+  it('T3.9 — allows re-saving own username (no conflict with self)', async () => {
+    // Uniqueness query excludes self via id!=$2 → returns empty
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: 'user-1', email: 'a@b.com', username: 'same_name', role: 'student' }],
+        rowCount: 1,
+      } as never);
+
+    const req = profileReq('user-1', { username: 'same_name' });
+    const res = mockRes();
+    await updateProfile(req, res);
+
+    // Should succeed — no 409
+    expect(res.status).not.toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ username: 'same_name' }) }),
+    );
+  });
+
+  it('T3.9 — returns 400 for invalid username (contains space)', async () => {
+    const req = profileReq('user-1', { username: 'bad name' });
+    const res = mockRes();
+    await updateProfile(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('T3.9 — returns 400 when no username provided (nothing to update)', async () => {
+    const req = profileReq('user-1', {});
+    const res = mockRes();
+    await updateProfile(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+});
+
+// ── T3.9: deleteAccount() ─────────────────────────────────────────────────────
+
+describe('deleteAccount() — T3.9', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function deleteReq(
+    userId = 'user-1',
+    role = 'student',
+    body: Record<string, unknown> = {},
+  ): Request {
+    return {
+      user: { userId, role },
+      body,
+    } as unknown as Request;
+  }
+
+  it('T3.9 — student deletion with confirmed=true deletes user and returns {deleted:true}', async () => {
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // no active classes
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE refresh_tokens
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE challenge_participants
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE class_enrollments
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // UPDATE classes
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never); // DELETE users
+
+    const res = mockRes();
+    await deleteAccount(deleteReq('user-1', 'student', { confirmed: true }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({ data: { deleted: true } });
+  });
+
+  it('T3.9 — teacher with active classes without confirmed returns warning:true', async () => {
+    vi.mocked(db.query).mockResolvedValueOnce({
+      rows: [{ id: 'class-1' }, { id: 'class-2' }],
+      rowCount: 2,
+    } as never);
+
+    const res = mockRes();
+    await deleteAccount(deleteReq('teacher-1', 'teacher', { confirmed: false }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const body = vi.mocked(res.json).mock.calls[0][0] as { warning: boolean; classCount: number };
+    expect(body.warning).toBe(true);
+    expect(body.classCount).toBe(2);
+  });
+
+  it('T3.9 — teacher with active classes and confirmed=true proceeds with deletion', async () => {
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ rows: [{ id: 'class-1' }], rowCount: 1 } as never) // active classes
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE refresh_tokens
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE challenge_participants
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as never) // DELETE class_enrollments
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never) // UPDATE classes → is_active=false
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never); // DELETE users
+
+    const res = mockRes();
+    await deleteAccount(deleteReq('teacher-1', 'teacher', { confirmed: true }), res);
+
+    expect(res.json).toHaveBeenCalledWith({ data: { deleted: true } });
+
+    // Verify classes were soft-deleted (UPDATE is_active=false), not hard-deleted
+    const queries = vi.mocked(db.query).mock.calls.map((c) => c[0] as string);
+    const updateClassesQuery = queries.find((q) => q.includes('UPDATE classes'));
+    expect(updateClassesQuery).toContain('is_active=false');
+
+    // Verify DELETE users was called
+    const deleteUsersQuery = queries.find((q) => q.includes('DELETE FROM users'));
+    expect(deleteUsersQuery).toBeDefined();
+  });
+
+  it('T3.9 — deletion deletes refresh_tokens, challenge_participants, class_enrollments', async () => {
+    vi.mocked(db.query)
+      .mockResolvedValue({ rows: [], rowCount: 0 } as never);
+
+    const res = mockRes();
+    await deleteAccount(deleteReq('user-1', 'student', { confirmed: true }), res);
+
+    const queries = vi.mocked(db.query).mock.calls.map((c) => c[0] as string);
+    expect(queries.some((q) => q.includes('refresh_tokens'))).toBe(true);
+    expect(queries.some((q) => q.includes('challenge_participants'))).toBe(true);
+    expect(queries.some((q) => q.includes('class_enrollments'))).toBe(true);
   });
 });

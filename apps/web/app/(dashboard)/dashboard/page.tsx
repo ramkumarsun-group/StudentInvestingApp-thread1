@@ -1,8 +1,10 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import Link from 'next/link';
-import { TrendingUp, TrendingDown, BookOpen, Trophy, Flame, Zap, ArrowRight } from 'lucide-react';
+import { TrendingUp, TrendingDown, BookOpen, Trophy, Flame, Zap, ArrowRight, GraduationCap, X } from 'lucide-react';
+import { toast } from 'sonner';
 import apiClient from '@/lib/api-client';
 import { formatUSD, formatPercent } from '@student-investing/shared-utils';
 import PortfolioMiniChart from '@/components/charts/PortfolioMiniChart';
@@ -10,6 +12,13 @@ import { cn } from '@/lib/utils';
 import { computeXpProgress } from '@/lib/learn-utils';
 
 export default function DashboardPage() {
+  const qc = useQueryClient();
+
+  // T3.3: join-a-class state
+  const [joinCode, setJoinCode] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const [dismissed, setDismissed] = useState(false);
+
   const { data: portfolio } = useQuery({
     queryKey: ['portfolio'],
     queryFn: () => apiClient.get('/portfolio').then((r: { data: Record<string, unknown> }) => r.data),
@@ -40,14 +49,45 @@ export default function DashboardPage() {
     queryFn: () => apiClient.get('/learn/progress').then((r: { data: unknown[] }) => r.data),
   });
 
+  // T3.3 Task 2: fetch enrolled classes
+  const { data: myClassesData } = useQuery({
+    queryKey: ['my-classes'],
+    queryFn: () => apiClient.get('/classes/my').then((r: { data: unknown[] }) => r.data),
+  });
+
+  // T3.3 Task 3: join mutation
+  const joinMutation = useMutation({
+    mutationFn: (code: string) =>
+      apiClient.post('/classes/join', { joinCode: code.trim().toUpperCase() }),
+    onSuccess: () => {
+      toast.success('Joined! Welcome to your class 🎉');
+      setJoinCode('');
+      setJoinError('');
+      qc.invalidateQueries({ queryKey: ['my-classes'] });
+    },
+    onError: (err: unknown) => {
+      // apiClient interceptor rejects with err.response.data — shape: { error: string }
+      const msg = (err as { error?: string })?.error;
+      if (msg === 'Already enrolled') {
+        setJoinError("You're already enrolled in a class (one class per student)");
+      } else {
+        setJoinError('Class not found — check your code and try again');
+      }
+    },
+  });
+
   const portfolioData = portfolio as { total_value: number; total_return_pct: number; virtual_cash: number } | undefined;
   const xpData = xp as { total_xp: number; current_level: number; level_name: string; xp_to_next_level: number } | undefined;
-  // P-06: use computeXpProgress for correct per-level progress (xpIntoLevel / xpNeeded)
   const xpProgress = xpData ? computeXpProgress(xpData.total_xp) : null;
   const streakData = streak as { current_streak: number; longest_streak: number } | undefined;
   const historyData = (history ?? []) as { value: number; date: string }[];
   const trendingData = (trending ?? []) as { symbol: string; price: number; change_pct: number }[];
   const progressData = (progress ?? []) as { title: string; lesson_count: number; completed_lessons: number }[];
+  const myClasses = (myClassesData ?? []) as {
+    id: string; name: string; join_code: string; teacher_name: string;
+    student_count: string; enrolled_at: string;
+  }[];
+  const enrolledClass = myClasses[0] ?? null;
 
   const isPositive = (portfolioData?.total_return_pct ?? 0) >= 0;
 
@@ -57,6 +97,75 @@ export default function DashboardPage() {
         <h1 className="text-2xl font-bold text-white">Dashboard</h1>
         <p className="text-on-surface-variant text-sm mt-0.5">Your investing overview</p>
       </div>
+
+      {/* T3.3 AC4/AC5: Class enrollment widget */}
+      {enrolledClass ? (
+        /* AC4: enrolled — show class info card */
+        <div className="card p-4 flex items-center gap-4">
+          <div className="w-10 h-10 rounded-xl bg-primary-container/20 flex items-center justify-center shrink-0">
+            <GraduationCap size={20} className="text-primary" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-white font-semibold truncate">{enrolledClass.name}</p>
+            <p className="text-on-surface-variant text-xs mt-0.5">
+              Teacher: {enrolledClass.teacher_name} · Joined{' '}
+              {new Date(enrolledClass.enrolled_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            </p>
+          </div>
+          <Link href="/leaderboard" className="btn-secondary text-sm shrink-0">
+            Leaderboard
+          </Link>
+        </div>
+      ) : !dismissed ? (
+        /* AC5: unenrolled — dismissible join prompt */
+        <div className="card p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 flex-1">
+              <div className="w-10 h-10 rounded-xl bg-primary-container/20 flex items-center justify-center shrink-0">
+                <BookOpen size={20} className="text-primary" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-white font-semibold text-sm">📚 Join your class</p>
+                <p className="text-on-surface-variant text-xs mt-0.5">Enter the code your teacher gave you.</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setDismissed(true)}
+              aria-label="Dismiss"
+              className="text-on-surface-variant hover:text-on-surface p-1 rounded transition-colors shrink-0"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="flex gap-2 mt-3">
+            <input
+              data-testid="join-code-input"
+              className="input flex-1 uppercase text-sm"
+              placeholder="AB12CD"
+              maxLength={6}
+              value={joinCode}
+              onChange={(e) => {
+                setJoinCode(e.target.value.toUpperCase().slice(0, 6));
+                if (joinError) setJoinError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && joinCode.length > 0) joinMutation.mutate(joinCode);
+              }}
+            />
+            <button
+              data-testid="join-class-button"
+              className="btn-primary text-sm px-4"
+              disabled={joinCode.length === 0 || joinMutation.isPending}
+              onClick={() => joinMutation.mutate(joinCode)}
+            >
+              {joinMutation.isPending ? 'Joining…' : 'Join'}
+            </button>
+          </div>
+          {joinError && (
+            <p data-testid="join-error" className="text-negative text-xs mt-2">{joinError}</p>
+          )}
+        </div>
+      ) : null}
 
       <div className="grid lg:grid-cols-[1fr_320px] gap-6">
         {/* Left column — portfolio summary */}

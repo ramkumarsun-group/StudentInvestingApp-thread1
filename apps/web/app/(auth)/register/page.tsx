@@ -38,7 +38,8 @@ export default function RegisterPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (form.dateOfBirth && getAge(form.dateOfBirth) < 13) {
+    // T3.1: client-side age gate only applies to students (teachers have no minimum age)
+    if (form.role === 'student' && form.dateOfBirth && getAge(form.dateOfBirth) < 13) {
       toast.error('You must be at least 13 years old to register.');
       return;
     }
@@ -51,7 +52,8 @@ export default function RegisterPage() {
         router.push('/login');
         return;
       }
-      router.push('/dashboard');
+      // T3.1: redirect teachers to teacher dashboard, students to student dashboard
+      router.push(form.role === 'teacher' ? '/teacher' : '/dashboard');
     } catch (err: unknown) {
       const apiErr = err as { error?: { message?: string } | string };
       const msg = typeof apiErr?.error === 'object'

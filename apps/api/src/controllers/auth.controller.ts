@@ -22,7 +22,8 @@ const registerSchema = z.object({
   password: z.string().min(8),
   // P-2: strict YYYY-MM-DD + calendar validity
   dateOfBirth: z.string().refine(isValidCalendarDate, { message: 'Invalid date format or non-existent date' }),
-  // P-8: role removed — all email/password registrations default to student
+  // T3.1: role accepted from client; validated enum prevents injection of arbitrary roles
+  role: z.enum(['student', 'teacher']).default('student'),
 });
 
 // P-1: UTC-based age calculation eliminates server timezone offset from COPPA boundary
@@ -70,12 +71,13 @@ export async function register(req: Request, res: Response) {
     });
   }
 
-  // P-8: role removed from schema — always student for email/password path
-  const { email, username, password, dateOfBirth } = body.data;
+  // T3.1: role now accepted from schema (validated enum: 'student' | 'teacher')
+  const { email, username, password, dateOfBirth, role } = body.data;
 
   // P-1/P-3: Server-side age enforcement (COPPA: minimum 13, sanity ceiling 120)
+  // T3.1: Skip COPPA age gate for teachers — they are adults and not subject to FERPA minor rules
   const age = calculateAge(dateOfBirth);
-  if (age < 13) {
+  if (role === 'student' && age < 13) {
     return res.status(422).json({
       error: {
         code: 'AGE_BELOW_MINIMUM',
@@ -94,7 +96,8 @@ export async function register(req: Request, res: Response) {
     });
   }
 
-  const isMinor = age >= 13 && age < 18;
+  // T3.1: Teachers are never minors; students follow standard age calculation
+  const isMinor = role === 'student' && age >= 13 && age < 18;
 
   // Pre-transaction duplicate checks (fast-path rejection before acquiring a transaction slot)
   const emailRow = await db.query('SELECT id FROM users WHERE email=$1', [email]);
@@ -116,8 +119,8 @@ export async function register(req: Request, res: Response) {
     await client.query('BEGIN');
     const { rows } = await client.query(
       `INSERT INTO users(email, username, password_hash, role, date_of_birth, is_minor)
-       VALUES($1,$2,$3,'student',$4,$5) RETURNING id, email, username, role, is_minor, created_at`,
-      [email, username, await bcrypt.hash(password, 12), dateOfBirth, isMinor],
+       VALUES($1,$2,$3,$4,$5,$6) RETURNING id, email, username, role, is_minor, created_at`,
+      [email, username, await bcrypt.hash(password, 12), role, dateOfBirth, isMinor],
     );
     user = rows[0];
     await client.query('INSERT INTO portfolios(user_id) VALUES($1)', [user.id]);
@@ -169,6 +172,10 @@ export async function login(req: Request, res: Response) {
   if (rows.length === 0) return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } });
 
   const user = rows[0];
+  // Guard: OAuth-only accounts have no password_hash — reject password login gracefully
+  if (!user.password_hash) {
+    return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'This account uses Google sign-in. Please use "Continue with Google" instead.' } });
+  }
   const valid = await bcrypt.compare(password, user.password_hash);
   if (!valid) return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } });
 
@@ -248,6 +255,96 @@ export async function getMe(req: Request, res: Response) {
   );
   if (rows.length === 0) return res.status(404).json({ error: 'User not found' });
   return res.json({ data: rows[0] });
+}
+
+// ── T3.9: Profile management & account deletion ──────────────────────────────
+
+const updateProfileSchema = z.object({
+  username: z.string().min(3).max(50).regex(/^[a-zA-Z0-9_]+$/).optional(),
+});
+
+export async function updateProfile(req: Request, res: Response) {
+  const userId = req.user!.userId;
+  const body = updateProfileSchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.flatten() });
+
+  const { username } = body.data;
+  if (!username) return res.status(400).json({ error: 'Nothing to update' });
+
+  // Check uniqueness — exclude self so user can re-save their own username unchanged
+  const { rows: existing } = await db.query(
+    'SELECT id FROM users WHERE username=$1 AND id!=$2',
+    [username, userId],
+  );
+  if (existing.length > 0) {
+    return res.status(409).json({
+      error: { code: 'DUPLICATE_USERNAME', message: 'This username is already taken.', field: 'username' },
+    });
+  }
+
+  const { rows } = await db.query(
+    'UPDATE users SET username=$1, updated_at=NOW() WHERE id=$2 RETURNING id, email, username, role',
+    [username, userId],
+  );
+  return res.json({ data: rows[0] });
+}
+
+export async function deleteAccount(req: Request, res: Response) {
+  const userId = req.user!.userId;
+
+  // Check if teacher with active classes — return warning flag before proceeding
+  const { rows: activeClasses } = await db.query(
+    'SELECT id FROM classes WHERE teacher_id=$1 AND is_active=true',
+    [userId],
+  );
+
+  const { confirmed } = req.body;
+
+  // Fix #25: ALL users must confirm before deletion — not just teachers.
+  // The warning gives the count of active classes (0 for students/guardians) so the
+  // frontend can tailor the message without bypassing the confirmation step.
+  if (!confirmed) {
+    return res.status(200).json({
+      warning: true,
+      message: activeClasses.length > 0
+        ? 'You have active classes. Deleting your account will remove them. Enrolled students retain their own data.'
+        : 'Are you sure you want to permanently delete your account? This action cannot be undone.',
+      classCount: activeClasses.length,
+    });
+  }
+
+  // Fix #26: wrap all deletes in a transaction so a mid-flight failure doesn't leave orphaned data
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Cascade delete in FK-safe order
+    // Explicit deletes for tables that may not cascade from users:
+    await client.query('DELETE FROM refresh_tokens WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM challenge_participants WHERE user_id=$1', [userId]);
+    await client.query('DELETE FROM class_enrollments WHERE student_id=$1', [userId]);
+    // T3.10: revoke guardian links so the guardian's dashboard shows "no linked student"
+    // The guardian_links.student_id FK has ON DELETE CASCADE — deletion of users row will
+    // remove the link automatically. But mark revoked first in case of race conditions.
+    await client.query(
+      `UPDATE guardian_links SET status='revoked' WHERE student_id=$1`,
+      [userId],
+    );
+    // Soft-delete classes so enrolled students' class portfolios remain intact
+    await client.query('UPDATE classes SET is_active=false WHERE teacher_id=$1', [userId]);
+    // portfolios, orders, holdings, xp_events, user_badges, user_lesson_progress, streaks
+    // should CASCADE from users FK — DELETE users triggers them
+    await client.query('DELETE FROM users WHERE id=$1', [userId]);
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  return res.status(200).json({ data: { deleted: true } });
 }
 
 // ── OAuth ─────────────────────────────────────────────────────────────────────

@@ -11,6 +11,8 @@ export interface StudentPayload {
   username: string;
   /** ISO date — must be 18+ to avoid under-18 flag */
   dateOfBirth: string;
+  /** T3.1: role to seed — 'student' (default) or 'teacher' */
+  role?: 'student' | 'teacher';
   /** Optional: override initial portfolio total value (for leaderboard tests) */
   portfolioValue?: number;
   /** Optional: seed an active Pro subscription */

@@ -21,11 +21,16 @@ export async function checkAndUnlockBadges(userId: string) {
     const criteria = badge.criteria_json as BadgeCriteria;
     const earned = await evaluateCriteria(userId, criteria);
     if (earned) {
-      await db.query(
-        'INSERT INTO user_badges(user_id, badge_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
+      // RETURNING id: if the badge was already awarded by a recursive call (recursive
+      // awardXp → checkAndUnlockBadges mid-loop), ON CONFLICT returns 0 rows and we skip
+      // the awardXp call — preventing an XP_DUPLICATE error on the same badge.id.
+      const { rows: inserted } = await db.query(
+        'INSERT INTO user_badges(user_id, badge_id) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id',
         [userId, badge.id],
       );
-      await awardXp(userId, 'badge_earned', badge.xp_reward, badge.id);
+      if (inserted.length > 0) {
+        await awardXp(userId, 'badge_earned', badge.xp_reward, badge.id);
+      }
     }
   }
 }

@@ -163,7 +163,8 @@ async function applyFilledOrder(client: import('pg').PoolClient, portfolioId: st
   const investedValue = parseFloat(holdingsRes.rows[0].invested_value);
   const cashRes = await client.query('SELECT virtual_cash FROM portfolios WHERE id=$1', [portfolioId]);
   const totalValue = investedValue + parseFloat(cashRes.rows[0].virtual_cash);
-  const returnPct = ((totalValue - 100000) / 100000) * 100;
+  const STARTING_BALANCE = 100000; // $100,000 paper trading starting balance
+  const returnPct = ((totalValue - STARTING_BALANCE) / STARTING_BALANCE) * 100;
 
   await client.query(
     'UPDATE portfolios SET total_value=$1, total_return_pct=$2, updated_at=NOW() WHERE id=$3',

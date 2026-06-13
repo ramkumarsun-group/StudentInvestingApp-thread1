@@ -31,6 +31,7 @@ export async function createOrder(req: Request, res: Response) {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
+    console.error('[createOrder] placeOrder failed:', err);
     if (msg.startsWith('Insufficient cash')) {
       // CR-P5: parse available cash embedded by order.service (format "Insufficient cash: <n>")
       const cashStr = msg.split(': ')[1];
@@ -64,17 +65,36 @@ export async function createOrder(req: Request, res: Response) {
     return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Order failed.' } });
   }
 
-  // Award XP for first trade
-  const tradeCount = await db.query(
-    `SELECT COUNT(*) FROM orders o
-     JOIN portfolios p ON p.id=o.portfolio_id
-     WHERE p.user_id=$1 AND o.status='filled'`,
-    [req.user!.userId],
-  );
-  if (parseInt(tradeCount.rows[0].count) === 1) {
-    await awardXp(req.user!.userId, 'first_trade', 100, order.id);
-  } else {
-    await awardXp(req.user!.userId, 'trade_placed', 10, order.id);
+  // Immediately snapshot portfolio value so chart shows data without waiting for 4pm cron
+  try {
+    await db.query(
+      `INSERT INTO leaderboard_snapshots(user_id, username, avatar_url, portfolio_value, return_pct, snapshot_date)
+       SELECT p.user_id, u.username, u.avatar_url, p.total_value, p.total_return_pct, CURRENT_DATE
+       FROM portfolios p JOIN users u ON u.id=p.user_id
+       WHERE p.user_id=$1 AND p.is_active=true
+       ON CONFLICT (user_id, snapshot_date) DO UPDATE
+         SET portfolio_value=EXCLUDED.portfolio_value, return_pct=EXCLUDED.return_pct`,
+      [req.user!.userId],
+    );
+  } catch (snapErr) {
+    console.error('[createOrder] snapshot error (non-fatal):', snapErr);
+  }
+
+  // Award XP for first trade — wrapped so a gamification failure never fails a successful order
+  try {
+    const tradeCount = await db.query(
+      `SELECT COUNT(*) FROM orders o
+       JOIN portfolios p ON p.id=o.portfolio_id
+       WHERE p.user_id=$1 AND o.status='filled'`,
+      [req.user!.userId],
+    );
+    if (parseInt(tradeCount.rows[0].count) === 1) {
+      await awardXp(req.user!.userId, 'first_trade', 100, order.id);
+    } else {
+      await awardXp(req.user!.userId, 'trade_placed', 10, order.id);
+    }
+  } catch (xpErr) {
+    console.error('[createOrder] XP award error (non-fatal, order succeeded):', xpErr);
   }
 
   return res.status(201).json({ data: order });

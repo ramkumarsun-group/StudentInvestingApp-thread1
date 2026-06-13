@@ -3,8 +3,11 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 // Mock all client-side dependencies
+// T3.3: added useQueryClient and useMutation to the mock
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined }),
+  useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock('@/lib/api-client', () => ({ default: { get: vi.fn() } }));
 vi.mock('@student-investing/shared-utils', () => ({
@@ -15,6 +18,8 @@ vi.mock('@/components/charts/PortfolioMiniChart', () => ({
   default: () => <div data-testid="mini-chart" />,
 }));
 vi.mock('@/lib/utils', () => ({ cn: (...c: string[]) => c.filter(Boolean).join(' ') }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/learn-utils', () => ({ computeXpProgress: () => null }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 
 import DashboardPage from './page';

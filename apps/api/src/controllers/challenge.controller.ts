@@ -3,6 +3,7 @@ import { db } from '../config/db';
 
 export async function getChallenges(req: Request, res: Response) {
   const userId = req.user!.userId;
+  // T3.7: include scheduled (upcoming) challenges and completed challenges from last 7 days
   const { rows } = await db.query(
     `SELECT c.*,
        cp.is_completed, cp.current_value, cp.rank AS my_rank,
@@ -10,11 +11,16 @@ export async function getChallenges(req: Request, res: Response) {
      FROM challenges c
      LEFT JOIN challenge_participants cp ON cp.challenge_id=c.id AND cp.user_id=$1
      LEFT JOIN challenge_participants cp2 ON cp2.challenge_id=c.id
-     WHERE c.status='active' AND (c.class_id IS NULL OR c.class_id IN (
+     WHERE (
+       c.status IN ('active','scheduled')
+       OR (c.status='completed' AND c.ends_at >= NOW() - INTERVAL '7 days')
+     )
+     AND (c.class_id IS NULL OR c.class_id IN (
        SELECT class_id FROM class_enrollments WHERE student_id=$1
      ))
      GROUP BY c.id, cp.is_completed, cp.current_value, cp.rank
-     ORDER BY c.ends_at ASC`,
+     ORDER BY CASE c.status WHEN 'active' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END, c.ends_at ASC
+     LIMIT 50`,
     [userId],
   );
   return res.json({ data: rows });
@@ -60,11 +66,48 @@ export async function getChallengeDetail(req: Request, res: Response) {
 }
 
 export async function createChallenge(req: Request, res: Response) {
-  const { classId, title, description, challengeType, targetValue, xpReward, startsAt, endsAt } = req.body;
+  // T3.6: classId comes from URL param (:classId) — fall back to body for backwards compat
+  const classId = req.params.classId ?? req.body.classId ?? null;
+  const teacherId = req.user!.userId;
+  const { title, description, challengeType, targetValue, xpReward, startsAt, endsAt } = req.body;
+
+  // Fix #10: verify teacher owns the class before creating a challenge for it
+  if (classId) {
+    const { rows: cls } = await db.query(
+      'SELECT 1 FROM classes WHERE id=$1 AND teacher_id=$2',
+      [classId, teacherId],
+    );
+    if (cls.length === 0) return res.status(403).json({ error: 'Forbidden' });
+  }
+
   const { rows } = await db.query(
     `INSERT INTO challenges(class_id, created_by, title, description, challenge_type, target_value, xp_reward, starts_at, ends_at, status)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'scheduled') RETURNING *`,
-    [classId || null, req.user!.userId, title, description, challengeType, targetValue, xpReward || 200, startsAt, endsAt],
+    [classId, teacherId, title, description, challengeType, targetValue, xpReward || 200, startsAt, endsAt],
   );
   return res.status(201).json({ data: rows[0] });
+}
+
+export async function getClassChallenges(req: Request, res: Response) {
+  const { classId } = req.params;
+  const teacherId = req.user!.userId;
+
+  // Fix #10: verify teacher owns the class before exposing its challenge list
+  const { rows: cls } = await db.query(
+    'SELECT 1 FROM classes WHERE id=$1 AND teacher_id=$2',
+    [classId, teacherId],
+  );
+  if (cls.length === 0) return res.status(403).json({ error: 'Forbidden' });
+
+  const { rows } = await db.query(
+    `SELECT c.*,
+       COUNT(cp.id) AS participant_count
+     FROM challenges c
+     LEFT JOIN challenge_participants cp ON cp.challenge_id=c.id
+     WHERE c.class_id=$1
+     GROUP BY c.id
+     ORDER BY c.starts_at DESC`,
+    [classId],
+  );
+  return res.json({ data: rows });
 }

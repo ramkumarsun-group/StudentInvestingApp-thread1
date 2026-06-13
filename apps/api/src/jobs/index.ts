@@ -1,18 +1,67 @@
 import cron from 'node-cron';
-import { refreshLeaderboard } from '../controllers/leaderboard.controller';
+import { refreshLeaderboard, refreshClassLeaderboards } from '../controllers/leaderboard.controller';
 import { resetMissedStreaks } from '../services/gamification/streak.service';
 import { db } from '../config/db';
 import { redis } from '../config/redis';
 import { logger } from '../config/logger';
 import { getCachedQuote } from '../services/market/market-cache.service';
 
-// Refresh leaderboard every 5 minutes
+// T3.6: Transition challenge statuses based on current time
+// Fix #13: run both UPDATEs in a single transaction so partial-failure leaves DB consistent.
+// Also handles the direct scheduled→completed case (starts_at ≤ now AND ends_at ≤ now).
+export async function updateChallengeStatuses() {
+  const now = new Date().toISOString();
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Direct: scheduled challenges that have already ended (starts_at and ends_at both passed)
+    await client.query(
+      `UPDATE challenges SET status='completed'
+       WHERE status='scheduled' AND starts_at <= $1 AND ends_at <= $1`,
+      [now],
+    );
+
+    // Activate scheduled challenges whose starts_at has passed (but not yet ended)
+    await client.query(
+      `UPDATE challenges SET status='active'
+       WHERE status='scheduled' AND starts_at <= $1 AND ends_at > $1`,
+      [now],
+    );
+
+    // Complete active challenges whose ends_at has passed
+    await client.query(
+      `UPDATE challenges SET status='completed'
+       WHERE status='active' AND ends_at <= $1`,
+      [now],
+    );
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Refresh global leaderboard every 5 minutes
 cron.schedule('*/5 * * * *', async () => {
   try {
     await refreshLeaderboard();
     logger.debug('Leaderboard refreshed');
   } catch (err) {
     logger.error('Leaderboard refresh failed', { err });
+  }
+});
+
+// T3.5: Refresh class leaderboards every 5 minutes
+cron.schedule('*/5 * * * *', async () => {
+  try {
+    await refreshClassLeaderboards();
+    logger.debug('Class leaderboards refreshed');
+  } catch (err) {
+    logger.error('Class leaderboard refresh failed', { err });
   }
 });
 
@@ -64,15 +113,11 @@ cron.schedule('0 * * * *', async () => {
   }
 });
 
-// Activate/complete challenges hourly
-cron.schedule('0 * * * *', async () => {
+// T3.6: Activate/complete challenges every minute (replaces previous hourly cron)
+cron.schedule('* * * * *', async () => {
   try {
-    await db.query(
-      `UPDATE challenges SET status='active' WHERE status='scheduled' AND starts_at <= NOW()`,
-    );
-    await db.query(
-      `UPDATE challenges SET status='completed' WHERE status='active' AND ends_at <= NOW()`,
-    );
+    await updateChallengeStatuses();
+    logger.debug('Challenge statuses updated');
   } catch (err) {
     logger.error('Challenge status update failed', { err });
   }

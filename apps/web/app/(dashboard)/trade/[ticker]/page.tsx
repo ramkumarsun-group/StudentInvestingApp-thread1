@@ -109,10 +109,13 @@ export default function TickerPage() {
       setQuantity('');
       queryClient.invalidateQueries({ queryKey: ['portfolio'] });
       queryClient.invalidateQueries({ queryKey: ['holdings'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio-history'] });
     },
     onError: (err: unknown) => {
-      const errPayload = (err as { response?: { data?: { error?: { message?: string; code?: string } } } })
-        ?.response?.data?.error;
+      // api-client interceptor rejects with err.response.data directly (not the axios error),
+      // so err IS already the response body: { error: { code, message } } or { error: 'string' }
+      const errBody = err as { error?: { message?: string; code?: string } | string };
+      const errPayload = typeof errBody?.error === 'object' ? errBody.error : null;
       setOrderError(errPayload?.message ?? 'Order failed');
       // P-10 fix: store error code for reliable code-based detection in UI
       setOrderErrorCode(errPayload?.code ?? null);

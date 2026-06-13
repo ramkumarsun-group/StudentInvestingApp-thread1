@@ -119,6 +119,8 @@ export const authOptions: NextAuthOptions = {
           role: u.role,
           userId: u.id,
           isPro,
+          // T3.10: carry is_minor so guardian invite section shows for minor students
+          isMinor: (u as unknown as Record<string, unknown>).is_minor as boolean | undefined,
         };
       }
       // Token still valid
@@ -133,6 +135,8 @@ export const authOptions: NextAuthOptions = {
       session.user.role = token.role as string;
       session.user.id = token.userId as string;
       session.user.isPro = (token.isPro as boolean) ?? false;
+      // T3.10: expose is_minor so guardian invite section shows for minor students
+      session.user.isMinor = (token.isMinor as boolean) ?? false;
       if (token.error) session.error = token.error as string;
       return session;
     },
@@ -152,6 +156,7 @@ declare module 'next-auth' {
       id: string;
       role: string;
       isPro: boolean;
+      isMinor: boolean;
       name?: string | null;
       email?: string | null;
       image?: string | null;
@@ -167,6 +172,7 @@ declare module 'next-auth/jwt' {
     role?: string;
     userId?: string;
     isPro?: boolean;
+    isMinor?: boolean;
     error?: string;
   }
 }

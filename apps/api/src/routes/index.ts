@@ -12,6 +12,7 @@ import * as gamification from '../controllers/gamification.controller';
 import * as leaderboard from '../controllers/leaderboard.controller';
 import * as teacher from '../controllers/teacher.controller';
 import * as challenge from '../controllers/challenge.controller';
+import * as guardian from '../controllers/guardian.controller';
 import * as ai from '../controllers/ai.controller';
 import * as subscription from '../controllers/subscription.controller';
 import * as analytics from '../controllers/analytics.controller';
@@ -28,6 +29,8 @@ router.post('/auth/login', auth.login);
 router.post('/auth/refresh', auth.refreshTokens);
 router.post('/auth/logout', authMiddleware, auth.logout);
 router.get('/auth/me', authMiddleware, auth.getMe);
+router.patch('/auth/profile', authMiddleware, auth.updateProfile);
+router.delete('/auth/account', authMiddleware, auth.deleteAccount);
 router.post('/auth/oauth/callback', auth.oauthCallback);
 
 // ─── Portfolio ────────────────────────────────────────────────────────────────
@@ -68,22 +71,32 @@ router.get('/gamification/xp-log', authMiddleware, gamification.getXpLog);
 // ─── Leaderboard ──────────────────────────────────────────────────────────────
 router.get('/leaderboard/global', leaderboard.getGlobalLeaderboard);
 router.get('/leaderboard/global/me', authMiddleware, leaderboard.getMyRank);
+router.get('/leaderboard/class/:classId', authMiddleware, leaderboard.getClassLeaderboard);
 
 // ─── Teacher (Phase 2) ────────────────────────────────────────────────────────
+router.get('/teacher/dashboard', authMiddleware, requireRole('teacher', 'admin'), teacher.getTeacherDashboard);
 router.post('/teacher/classes', authMiddleware, requireRole('teacher', 'admin'), teacher.createClass);
 router.get('/teacher/classes', authMiddleware, requireRole('teacher', 'admin'), teacher.getTeacherClasses);
 router.get('/teacher/classes/:classId', authMiddleware, requireRole('teacher', 'admin'), teacher.getClassDetail);
 router.get('/teacher/classes/:classId/progress', authMiddleware, requireRole('teacher', 'admin'), teacher.getClassProgress);
+router.get('/teacher/classes/:classId/export', authMiddleware, requireRole('teacher', 'admin'), teacher.exportClassReport);
 router.post('/teacher/classes/:classId/challenges', authMiddleware, requireRole('teacher', 'admin'), challenge.createChallenge);
+router.get('/teacher/classes/:classId/challenges', authMiddleware, requireRole('teacher', 'admin'), challenge.getClassChallenges);
 
 // ─── Student Classes (Phase 2) ────────────────────────────────────────────────
-router.post('/classes/join', authMiddleware, teacher.joinClass);
+router.post('/classes/join', authMiddleware, requireRole('student'), teacher.joinClass);
 router.get('/classes/my', authMiddleware, teacher.getMyClasses);
 
 // ─── Challenges (Phase 2) ────────────────────────────────────────────────────
 router.get('/challenges', authMiddleware, challenge.getChallenges);
 router.post('/challenges/:id/join', authMiddleware, challenge.joinChallenge);
 router.get('/challenges/:id', authMiddleware, challenge.getChallengeDetail);
+
+// ─── Guardian / Parent (Phase 2) ─────────────────────────────────────────────
+router.post('/guardian/invite', authMiddleware, guardian.sendGuardianInvite);
+router.post('/guardian/accept', guardian.acceptGuardianInvite);            // no auth — token-based
+router.get('/guardian/dashboard', authMiddleware, requireRole('guardian'), guardian.getGuardianDashboard);
+router.get('/guardian/pending-invite', authMiddleware, requireRole('student'), guardian.getPendingInvite);
 
 // ─── AI Coach (Phase 3) ───────────────────────────────────────────────────────
 router.post('/ai/chat', authMiddleware, requirePro, ai.sendMessage);

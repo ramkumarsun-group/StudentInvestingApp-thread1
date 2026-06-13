@@ -35,6 +35,25 @@ export function createStudent(overrides: Partial<StudentPayload> = {}): StudentP
 }
 
 /**
+ * T3.1: Creates a teacher payload suitable for seeding via POST /api/v1/test/seed.
+ * Teachers have no minimum-age requirement so DOB is not constrained.
+ */
+export function createTeacher(overrides: Partial<StudentPayload> = {}): StudentPayload {
+  const username = 'teacher_' + faker.internet.username().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 14);
+  const dob = new Date();
+  dob.setFullYear(dob.getFullYear() - 35); // typical adult teacher age
+
+  return {
+    email: faker.internet.email().toLowerCase(),
+    password: 'Password123!',
+    username,
+    dateOfBirth: dob.toISOString().split('T')[0],
+    role: 'teacher',
+    ...overrides,
+  };
+}
+
+/**
  * Creates a trade payload.
  */
 export function createTrade(overrides: Partial<TradePayload> = {}): TradePayload {

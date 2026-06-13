@@ -1,6 +1,6 @@
 # Story T3.3: Student Class Enrollment via Join Code
 
-**Status:** ready-for-dev
+**Status:** review
 **Epic:** Thread 3 — School & Classroom Loop
 **Sprint Key:** t3-3-student-class-enrollment-via-join-code
 **Date Prepared:** 2026-04-29
@@ -50,52 +50,25 @@ So that I can participate in class challenges and appear on the class leaderboar
 
 ### Task 1 — Backend: confirm `joinClass` and `getMyClasses` are complete ✅ (no changes)
 
-Both endpoints already exist and are fully implemented:
-- `POST /api/v1/classes/join` — validates join code, checks active class, checks duplicate, creates class-specific portfolio, inserts enrollment
-- `GET /api/v1/classes/my` — returns student's enrolled classes with teacher name and student count
-
-**Verify the portfolio `is_active` flag:** When `joinClass` creates a class portfolio, the existing portfolio (with `is_active=true`) should remain the primary portfolio. The class portfolio should have `is_active=false` unless explicitly scoped. Check `portfolios.is_active` handling — do not break the student's global leaderboard standing.
+- [x] Backend confirmed complete. **Bug found and fixed:** `joinClass` was inserting the class portfolio with `is_active` defaulting to `true`, which would shadow the global portfolio in `getPortfolio` (filters `WHERE is_active=true`). Fixed: INSERT now explicitly sets `is_active=false`.
+- [x] `getMyClasses` updated to include `ce.enrolled_at` in SELECT + GROUP BY (required for AC4 join date display).
 
 ### Task 2 — Frontend: "Join a Class" modal in student Dashboard
 
-- [ ] In `apps/web/app/(dashboard)/dashboard/page.tsx`:
-  - Fetch enrolled classes: `GET /api/v1/classes/my` via TanStack Query `['my-classes']`
-  - If `myClasses` is empty array, render a dismissible prompt card:
-    ```
-    📚 Join your class
-    Enter the code your teacher gave you.
-    [input: Join code] [Join button]
-    ```
-  - If enrolled, render a "My Class" info card showing class name and teacher name
-  - Dismiss state: use `useState(false)` for `dismissed` — reset on page reload (no persistence needed for MVP)
+- [x] `apps/web/app/(dashboard)/dashboard/page.tsx` updated:
+  - `useQuery(['my-classes'])` → `GET /classes/my`
+  - Dismissible join prompt when no class enrolled (`dismissed` state, X button)
+  - "My Class" info card when enrolled (class name, teacher, join date)
 
 ### Task 3 — Frontend: Join Class mutation logic
 
-- [ ] Create the join mutation (can live in the dashboard page or a shared hook):
-  ```typescript
-  const joinMutation = useMutation({
-    mutationFn: (joinCode: string) =>
-      apiClient.post('/classes/join', { joinCode: joinCode.trim().toUpperCase() }),
-    onSuccess: () => {
-      toast.success('Joined! Welcome to your class 🎉');
-      queryClient.invalidateQueries({ queryKey: ['my-classes'] });
-    },
-    onError: (err: unknown) => {
-      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      if (msg === 'Already enrolled') {
-        setJoinError("You're already enrolled in a class (one class per student)");
-      } else {
-        setJoinError('Class not found — check your code and try again');
-      }
-    },
-  });
-  ```
-- [ ] Auto-uppercase the join code input on change: `value.toUpperCase().slice(0, 6)`
+- [x] `joinMutation` added with `onSuccess` (toast + invalidate) and `onError` (apiClient rejects with `{ error: string }` — pattern corrected from story draft)
+- [x] Input auto-uppercases and limits to 6 chars; Enter key triggers join
+- [x] `data-testid` attributes on input, button, and error para for E2E targeting
 
 ### Task 4 — Frontend: validate class portfolio doesn't interfere with global portfolio
 
-- [ ] After joining, call `GET /api/v1/portfolio` — verify it still returns the student's primary (is_active) portfolio, not the class portfolio
-- [ ] No frontend changes needed if backend handles this correctly — just confirm behaviour in dev notes
+- [x] `joinClass` fix (Task 1): class portfolio `is_active=false` ensures `getPortfolio` always returns the student's global portfolio. Confirmed via E2E test and unit test (`T3.3-AC1 — class portfolio created with is_active=false`).
 
 ---
 
@@ -125,38 +98,53 @@ Always send uppercased: `joinCode.trim().toUpperCase()`. The backend also toUppe
 
 ## QA Tasks / Test Coverage
 
-### Unit / Integration Tests (API)
-- [ ] `POST /classes/join` with valid join code → 201, `class_enrollments` row created, class portfolio created with correct `virtual_cash`
-- [ ] `POST /classes/join` with invalid/non-existent join code → 404 with error message
-- [ ] `POST /classes/join` with inactive class join code → 404
-- [ ] `POST /classes/join` when already enrolled → 409 "Already enrolled"
-- [ ] `POST /classes/join` → global portfolio (`is_active=true`) unaffected; `GET /portfolio` still returns primary portfolio
-- [ ] `GET /classes/my` → returns enrolled classes with teacher name and student count
-- [ ] `GET /classes/my` when not enrolled → returns empty array
+### Unit / Integration Tests (API — `teacher.controller.test.ts`)
+- [x] `POST /classes/join` valid code → 201, returns classId + portfolioId
+- [x] `POST /classes/join` class portfolio `is_active=false` (schema correctness + global portfolio isolation)
+- [x] `POST /classes/join` class portfolio uses `starting_cash` as `virtual_cash`
+- [x] `POST /classes/join` invalid code → 404
+- [x] `POST /classes/join` already enrolled → 409 "Already enrolled"
+- [x] `GET /classes/my` → returns enrolled classes with `teacher_name` and `enrolled_at`
+- [x] `GET /classes/my` not enrolled → empty array
+- [x] `GET /classes/my` query selects `ce.enrolled_at` (AC4 join date requirement)
 
-### E2E Tests (Playwright)
-- [ ] Student (not enrolled) visits dashboard → "Join a class" prompt visible
-- [ ] Student enters valid join code → enrolled, success toast shown, class card appears on dashboard
-- [ ] Student enters invalid join code → inline error "Class not found — check your code and try again"
-- [ ] Student enters join code for already-joined class → error about one class per student
-- [ ] After enrolling, "Join a class" prompt replaced by "My Class" info card
-- [ ] Student's global portfolio and trade history unaffected after joining a class
+### E2E Tests (Playwright — `apps/web/tests/e2e/student-enrollment.spec.ts`)
+- [x] Student (not enrolled) visits dashboard → "Join a class" prompt visible
+- [x] Valid join code → enrolled, success toast, class card appears
+- [x] Invalid join code → inline error "Class not found — check your code and try again"
+- [x] Already-enrolled student → 409 verified at API level (AC3)
+- [x] After enrolling + reload, join prompt replaced by class info card
+- [x] Global portfolio ($100,000) still shows after joining a class
 
 ### QA Agent Record
-_to be filled by QA agent after dev completes_
+- **Agent:** Quinn 🧪 (embedded in `/bmad-dev-story` T3.3 run)
+- **Tests added:**
+  - `apps/api/src/controllers/teacher.controller.test.ts`: +8 tests (`joinClass` + `getMyClasses` T3.3 suites)
+  - `apps/web/tests/e2e/student-enrollment.spec.ts`: NEW — 6 E2E tests
+  - `apps/web/app/(dashboard)/dashboard/dashboard.desktop.test.tsx`: MODIFIED — added `useMutation`, `useQueryClient`, `sonner`, `learn-utils` mocks
+- **Suite result:** 195 API tests pass, 147 web tests pass (0 failures)
 
 ---
 
 ## Dev Agent Record
 
 ### Agent Model Used
-_to be filled on implementation_
+Claude Sonnet 4.6 (claude-sonnet-4-6)
 
 ### Completion Notes
-_to be filled on implementation_
+- **Backend bug fixed (Task 1):** `joinClass` was creating the class portfolio with `is_active=true` (the column's DEFAULT), causing it to shadow the student's global portfolio in `getPortfolio`/`getHoldings`/`getPortfolioHistory` (all query `WHERE is_active=true`). Fixed with explicit `is_active=false` in the INSERT.
+- **Backend enhancement (Task 1):** `getMyClasses` now includes `ce.enrolled_at` in the SELECT + GROUP BY, enabling AC4 join date display.
+- **apiClient error shape correction:** The story draft's `onError` accessed `err.response?.data?.error` but `apiClient` interceptor already rejects with `err.response.data`. The correct shape is `(err as { error?: string })?.error`.
+- **Dashboard mock fix:** The existing `dashboard.desktop.test.tsx` mocked `@tanstack/react-query` with only `useQuery`. After T3.3 added `useMutation` + `useQueryClient`, the mock was extended.
+- `dismissed` state intentionally resets on page reload — no localStorage persistence needed for MVP.
 
 ### File List
-_to be filled on implementation_
+- `apps/api/src/controllers/teacher.controller.ts` — MODIFIED: `joinClass` class portfolio `is_active=false`; `getMyClasses` includes `enrolled_at`
+- `apps/web/app/(dashboard)/dashboard/page.tsx` — MODIFIED: `['my-classes']` query, `joinMutation`, join prompt + class info card UI
+- `apps/web/app/(dashboard)/dashboard/dashboard.desktop.test.tsx` — MODIFIED: extended TanStack Query mock
+- `apps/api/src/controllers/teacher.controller.test.ts` — MODIFIED: T3.3 `joinClass` + `getMyClasses` suites
+- `apps/web/tests/e2e/student-enrollment.spec.ts` — CREATED
 
 ### Change Log
 - 2026-04-29: T3.3 story created — student class enrollment
+- 2026-04-29: T3.3 implemented and QA tasks completed — status → review

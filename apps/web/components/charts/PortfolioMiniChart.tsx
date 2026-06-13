@@ -15,14 +15,15 @@ export default function PortfolioMiniChart({ data }: Props) {
     );
   }
 
-  const isPositive = data.length > 1
-    ? data[data.length - 1].value >= data[0].value
-    : true;
+  // Recharts needs ≥2 points to render an area/line — duplicate the single point for a flat baseline
+  const chartData = data.length === 1 ? [data[0], data[0]] : data;
+
+  const isPositive = chartData[chartData.length - 1].value >= chartData[0].value;
 
   return (
     <div className="h-24">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 0, right: 0, left: 0, bottom: 0 }}>
+        <AreaChart data={chartData} margin={{ top: 0, right: 0, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id="portfolioGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor={isPositive ? '#22c55e' : '#f43f5e'} stopOpacity={0.3} />

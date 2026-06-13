@@ -58,7 +58,7 @@ export async function getPortfolioHistory(req: Request, res: Response) {
   if (portRes.rows.length === 0) return res.status(404).json({ error: 'Portfolio not found' });
 
   const { rows } = await db.query(
-    `SELECT portfolio_value, return_pct, snapshotted_at as date
+    `SELECT portfolio_value AS value, return_pct, snapshotted_at as date
      FROM leaderboard_snapshots WHERE user_id=$1
      ORDER BY snapshotted_at ASC LIMIT 365`,
     [req.user!.userId],

@@ -1,5 +1,5 @@
 # generated: 2026-03-24
-# last_updated: 2026-04-28 (T5.1 code review + remediation done → Thread 5 complete)
+# last_updated: 2026-05-21
 # project: StockPlay
 # project_key: NOKEY
 # tracking_system: file-system
@@ -36,7 +36,7 @@
 # - Steel thread structure: T1 → T2 → T3 → T4 (threads can overlap from Week 3)
 
 generated: 2026-03-24
-last_updated: 2026-04-28
+last_updated: 2026-05-21
 project: StockPlay
 project_key: NOKEY
 tracking_system: file-system
@@ -76,6 +76,7 @@ development_status:
   # 🧵 THREAD 2: Learning & Gamification Loop (Phase 1 — Months 1–3)
   # Demo: Complete lesson → Quiz → XP → Level up → Badge
   # Prerequisite: t1-1, t1-3 must be done
+  # Status: ✅ COMPLETE — all 13 stories done
   # ─────────────────────────────────────────────────────────────
   thread-2: done
 
@@ -99,26 +100,29 @@ development_status:
   # 🧵 THREAD 3: School & Classroom Loop (Phase 2 — Months 4–6)
   # Demo: Create class → Challenge → Live roster → Export CSV
   # Prerequisite: Thread 1 complete, t2-10 (leaderboard) done
+  # Status: ✅ COMPLETE — all 10 stories done, code-review patches applied + signed off 2026-05-02
   # ─────────────────────────────────────────────────────────────
-  thread-3: in-progress
+  thread-3: done
 
-  t3-1-teacher-registration-and-dashboard: ready-for-dev
-  t3-2-class-creation-and-join-code: ready-for-dev
-  t3-3-student-class-enrollment-via-join-code: ready-for-dev
-  t3-4-class-roster-and-progress-dashboard: ready-for-dev
-  t3-5-class-leaderboard: ready-for-dev
-  t3-6-class-challenge-creation: ready-for-dev
-  t3-7-student-challenge-view-and-participation: ready-for-dev
-  t3-8-class-progress-report-export: ready-for-dev
-  t3-9-user-profile-management-and-account-deletion: ready-for-dev
-  t3-10-parent-read-only-dashboard: ready-for-dev
+  t3-1-teacher-registration-and-dashboard: done
+  t3-2-class-creation-and-join-code: done
+  t3-3-student-class-enrollment-via-join-code: done
+  t3-4-class-roster-and-progress-dashboard: done
+  t3-5-class-leaderboard: done
+  t3-6-class-challenge-creation: done
+  t3-7-student-challenge-view-and-participation: done
+  t3-8-class-progress-report-export: done
+  t3-9-user-profile-management-and-account-deletion: done
+  t3-10-parent-read-only-dashboard: done
 
   thread-3-retrospective: optional
 
   # ─────────────────────────────────────────────────────────────
   # 🧵 THREAD 4: Monetisation & AI Loop (Phase 3 — Months 7–9)
   # Demo: Upgrade Pro → AI coach streams portfolio-aware response
-  # Prerequisite: Thread 1 + Thread 2 complete
+  # Prerequisite: Thread 1 + Thread 2 complete ✅ — UNBLOCKED, ready to begin
+  # Status: ⏳ BACKLOG — no story files created yet
+  # Next action: [CS] Create story for t4-1-pro-tier-features-display-and-upgrade-prompts
   # ─────────────────────────────────────────────────────────────
   thread-4: backlog
 
